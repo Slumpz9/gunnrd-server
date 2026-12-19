@@ -9,8 +9,8 @@ On a fresh Ubuntu 24.04 (or later) server, as root:
 
     curl -sL https://raw.githubusercontent.com/Slumpz9/gunnrd-server/main/install.sh | bash
 
-Then open `http://142.93.188.191/`. One player presses CREATE ROOM and reads out the code; the others type it and
-press JOIN ROOM.
+Then open `http://142.93.188.191/`. QUICK PLAY joins a public match with whoever is online. To play with friends,
+one player presses CREATE ROOM and reads out the code; the others type it and press JOIN ROOM.
 
 With a domain that points at the server, for https:
 
@@ -35,7 +35,8 @@ Running the command again updates the server to the newest kit.
 
 ## Limits
 
-No accounts: anyone with the address can make a room, and anyone with a room's code can join it. At most 16 rooms
+No accounts: anyone with the address can play, and anyone with a room's code can join that room. In public matches
+players are shown call signs, not typed names, and a player who stands still for 90 seconds is replaced by a bot. At most 16 rooms
 and 160 connections. Without a domain nothing is encrypted.
 
 All rights reserved.

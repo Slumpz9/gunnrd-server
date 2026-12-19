@@ -61179,6 +61179,7 @@ function cleanName(s) {
 function cleanHello(d) {
   if (!d || typeof d !== "object" || Array.isArray(d) || d.v !== PROTOCOL || !CLASS_IDS.includes(d.classId)) return null;
   const hello = { name: cleanName(d.name), classId: d.classId };
+  if ([d.create, d.code, d.quick].filter((v) => v !== void 0).length > 1) return null;
   if (d.create !== void 0) {
     const c = d.create;
     if (d.code !== void 0 || !c || typeof c !== "object" || !ROOM_ARENAS.includes(c.arena) || !ROOM_MODES.includes(c.mode)) return null;
@@ -61187,6 +61188,9 @@ function cleanHello(d) {
     const code = cleanCode(d.code);
     if (!code) return null;
     hello.code = code;
+  } else if (d.quick !== void 0) {
+    if (!d.quick || typeof d.quick !== "object" || !ROOM_MODES.includes(d.quick.mode)) return null;
+    hello.quick = { mode: d.quick.mode };
   }
   return hello;
 }
@@ -61292,8 +61296,11 @@ var REWIND_MAX = 18;
 var PAST = 64;
 var HOLD_TICKS = 12;
 var NEXT_AFTER = 12;
+var SIGNS = ["FOX", "OTTER", "HAWK", "LYNX", "ORCA", "WREN", "MOTH", "PIKE", "CROW", "IBEX", "NEWT", "WASP", "KOI", "STAG", "VOLE", "SWIFT", "TERN", "GECKO", "RAVEN", "BISON"];
+var BUTTONS = ["fire", "reload", "ability", "walk", "jump", "crouch", "ads", "sprint", "melee", "throw"];
 var MatchRoom = class {
-  constructor({ arena = "yardnew", mode = "tdm", seed = 915, difficulty = "normal", countdown, timeLimit, scoreLimit, nextAfter = NEXT_AFTER } = {}) {
+  constructor({ arena = "yardnew", mode = "tdm", seed = 915, difficulty = "normal", countdown, timeLimit, scoreLimit, nextAfter = NEXT_AFTER, callsigns = false } = {}) {
+    this.callsigns = callsigns;
     if (!ARENAS[arena] || !ARENAS[arena].fp) throw new Error("no such arena: " + arena);
     this.arena = arena;
     this.rules = { mode, difficulty, countdown, timeLimit, scoreLimit };
@@ -61357,9 +61364,9 @@ var MatchRoom = class {
     const held = (t) => w.players.filter((p2) => !p2.isBot && p2.team === t).length;
     free.sort((a, b) => (w.ffa ? 0 : held(a.team) - held(b.team)) || (b.classId === classId) - (a.classId === classId) || a.id - b.id);
     const p = free[0];
-    this.seats.set(p.id, { ...seat, queue: [], held: 0, at: null, spent: 0, t0: this.tick, botName: p.name });
+    this.seats.set(p.id, { idle: 0, ...seat, queue: [], held: 0, at: null, spent: 0, t0: this.tick, botName: p.name, lastAim: null });
     p.isBot = false;
-    p.name = cleanName(name);
+    p.name = this.callsigns ? this.sign(name) : cleanName(name);
     p.input = makeInput();
     this.bots.brains.delete(p.id);
     if (p.classId !== classId) {
@@ -61367,6 +61374,20 @@ var MatchRoom = class {
       w.spawn(p);
     }
     return p.id;
+  }
+  /** A call sign nobody in the room has (a person who has one keeps it into the next match). */
+  sign(had) {
+    if (typeof had === "string" && /^[A-Z]{3,5}-\d\d$/.test(had) && SIGNS.includes(had.split("-")[0])) return had;
+    const taken = new Set(this.world.players.map((p) => p.name));
+    for (let i = 0; i < 200; i++) {
+      const s = `${SIGNS[Math.floor(Math.random() * SIGNS.length)]}-${String(10 + Math.floor(Math.random() * 90))}`;
+      if (!taken.has(s)) return s;
+    }
+    return "PLAYER";
+  }
+  /** The places whose person has done nothing (no movement, no button, no turning) for `ticks` ticks. */
+  idle(ticks) {
+    return [...this.seats].filter(([, seat]) => seat.idle >= ticks).map(([pid]) => pid);
   }
   /** A person takes a bot's place. Returns the hero's id, or null when every place is a person's. */
   join({ name, classId }) {
@@ -61396,7 +61417,7 @@ var MatchRoom = class {
     this.events = [];
     this.build(this.seed + 17 * ++this.matches);
     this.moved = /* @__PURE__ */ new Map();
-    for (const q of people) this.moved.set(q.pid, this.sit(q.name, q.classId, q.team, { ack: q.seat.ack }));
+    for (const q of people) this.moved.set(q.pid, this.sit(q.name, q.classId, q.team, { ack: q.seat.ack, idle: q.seat.idle }));
     this.note({ type: "nextMatch", n: this.matches });
   }
   /** An input message from the person in a place: kept if it is well formed and newer than what the place has. */
@@ -61441,7 +61462,11 @@ var MatchRoom = class {
         seat.held = 0;
         seat.at = used.at;
         if (used.emote) w.startEmote(p, used.emote);
-      } else if (++seat.held === HOLD_TICKS) {
+        const i = used.input, still = !i.mx && !i.my && !used.emote && !BUTTONS.some((k) => i[k]) && seat.lastAim !== null && Math.abs(i.aim - seat.lastAim) < 1e-4;
+        seat.idle = still ? seat.idle + 1 : 0;
+        seat.lastAim = i.aim;
+      } else seat.idle++;
+      if (!used && ++seat.held === HOLD_TICKS) {
         const aim = p.input.aim, pitch = p.input.pitch;
         p.input = makeInput();
         p.input.aim = aim;
@@ -61470,14 +61495,15 @@ var ROOMS_MAX = 16;
 var EMPTY_MS = 3e4;
 var PER_ADDRESS = 8;
 var PEOPLE_MAX = 160;
-async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roomsMax = ROOMS_MAX, emptyAfter = EMPTY_MS, proxied = false, perAddress = PER_ADDRESS, peopleMax = PEOPLE_MAX, log = null, ...rules } = {}) {
+var IDLE_S = 90;
+async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roomsMax = ROOMS_MAX, emptyAfter = EMPTY_MS, proxied = false, perAddress = PER_ADDRESS, peopleMax = PEOPLE_MAX, idleAfter = IDLE_S, log = null, ...rules } = {}) {
   const say = (...a) => {
     if (log) log((/* @__PURE__ */ new Date()).toISOString(), ...a);
   };
   const from = /* @__PURE__ */ new Map();
   const addressOf = (req) => proxied && String(req.headers["x-forwarded-for"] || "").split(",").pop().trim() || req.socket.remoteAddress || "?";
   let closed = false;
-  const stats = () => ({ ok: true, rooms: rooms.size, people: [open, ...rooms.values()].reduce((n, R) => n + R.peers.size, 0), protocol: PROTOCOL });
+  const stats = () => ({ ok: true, rooms: rooms.size, quick: publics.size, people: [open, ...rooms.values(), ...publics.values()].reduce((n, R) => n + R.peers.size, 0), protocol: PROTOCOL });
   const web = http.createServer((req, res) => {
     if (req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
@@ -61494,9 +61520,10 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
     perMessageDeflate: false,
     verifyClient: (info) => (!info.origin || origins.includes(info.origin)) && wss.clients.size < peopleMax && (from.get(addressOf(info.req)) || 0) < perAddress
   });
-  const hostRoom = (code, opts) => {
-    const R = { code, match: new MatchRoom(opts), peers: /* @__PURE__ */ new Map(), timer: null, started: 0, startTick: 0, gone: null };
-    const welcome = (pid) => ({ you: pid, code, arena: R.match.arena, mode: R.match.mode, tick: R.match.tick, scoreLimit: R.match.world.match.scoreLimit, timeLimit: R.match.world.match.timeLimit });
+  const hostRoom = (key, opts, pub = false) => {
+    const code = pub ? null : key, list = () => pub ? publics : rooms, idleTicks = Math.round(idleAfter * 60);
+    const R = { code, key, pub, match: new MatchRoom(opts), peers: /* @__PURE__ */ new Map(), timer: null, started: 0, startTick: 0, gone: null };
+    const welcome = (pid) => ({ you: pid, code, public: pub, arena: R.match.arena, mode: R.match.mode, tick: R.match.tick, scoreLimit: R.match.world.match.scoreLimit, timeLimit: R.match.world.match.timeLimit });
     const run = () => {
       if (closed || !R.peers.size) {
         R.timer = null;
@@ -61506,9 +61533,9 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
       try {
         frame = R.match.advance();
       } catch (err) {
-        say("room", code || "open", "stopped by an error:", err && err.stack || err);
+        say("room", key || "open", "stopped by an error:", err && err.stack || err);
         for (const s of R.peers.keys()) s.close(1011, "room error");
-        if (code) rooms.delete(code);
+        if (key) list().delete(key);
         else R.match = new MatchRoom(opts);
         R.timer = null;
         return;
@@ -61522,6 +61549,12 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
           } else if (s.readyState === import_websocket.default.OPEN) s.send(JSON.stringify({ next: welcome(me.pid) }));
         }
         R.match.moved = null;
+      }
+      if (pub && R.match.tick % 60 === 0) {
+        const away = new Set(R.match.idle(idleTicks));
+        if (away.size) {
+          for (const [s, me] of R.peers) if (away.has(me.pid)) s.close(1008, "idle");
+        }
       }
       if (frame) {
         const body = JSON.stringify(frame);
@@ -61542,24 +61575,25 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
         R.startTick = R.match.tick;
         run();
       }
-      say("room", code || "open", "joined:", R.peers.size, "in it");
+      say("room", key || "open", "joined:", R.peers.size, "in it");
       return true;
     };
     R.exit = (peer, me) => {
       if (me.pid !== null) R.match.leave(me.pid);
       R.peers.delete(peer);
-      say("room", code || "open", "left:", R.peers.size, "in it");
-      if (!R.peers.size && code && !R.gone) R.gone = setTimeout(() => {
+      say("room", key || "open", "left:", R.peers.size, "in it");
+      if (!R.peers.size && key && !R.gone) R.gone = setTimeout(() => {
         if (!R.peers.size) {
           clearTimeout(R.timer);
-          rooms.delete(code);
-          say("room", code, "closed");
+          list().delete(key);
+          say("room", key, "closed");
         }
       }, emptyAfter);
     };
     return R;
   };
-  const open = hostRoom(null, rules), rooms = /* @__PURE__ */ new Map();
+  const open = hostRoom(null, rules), rooms = /* @__PURE__ */ new Map(), publics = /* @__PURE__ */ new Map();
+  let publicN = 0;
   const newCode = () => {
     for (let i = 0; i < 200; i++) {
       let c = "";
@@ -61617,7 +61651,7 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
           return;
         }
       } else if (hello.create) {
-        const code = rooms.size < roomsMax ? newCode() : null;
+        const code = rooms.size + publics.size < roomsMax ? newCode() : null;
         if (!code) {
           peer.close(1013, "no room free");
           return;
@@ -61625,6 +61659,18 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
         R = hostRoom(code, { ...rules, arena: hello.create.arena, mode: hello.create.mode, seed: 1e3 + randomInt(1e6) });
         rooms.set(code, R);
         say("room", code, "made:", hello.create.arena, hello.create.mode);
+      } else if (hello.quick) {
+        R = [...publics.values()].filter((Q) => Q.match.mode === hello.quick.mode && Q.match.people < 8).sort((a, b) => b.match.people - a.match.people)[0];
+        if (!R) {
+          if (rooms.size + publics.size >= roomsMax) {
+            peer.close(1013, "no room free");
+            return;
+          }
+          const key = `quick-${++publicN}`, arena = ROOM_ARENAS[randomInt(ROOM_ARENAS.length)];
+          R = hostRoom(key, { ...rules, arena, mode: hello.quick.mode, seed: 1e3 + randomInt(1e6), callsigns: true }, true);
+          publics.set(key, R);
+          say("room", key, "made:", arena, hello.quick.mode);
+        }
       }
       if (!R.enter(peer, me, hello)) peer.close(1013, "room full");
     });
@@ -61634,7 +61680,7 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
   const close = () => {
     if (closed) return;
     closed = true;
-    for (const R of [open, ...rooms.values()]) {
+    for (const R of [open, ...rooms.values(), ...publics.values()]) {
       clearTimeout(R.timer);
       clearTimeout(R.gone);
     }
@@ -61643,7 +61689,7 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
     web.close();
   };
   const at = `${host === "0.0.0.0" ? "127.0.0.1" : host}:${web.address().port}`;
-  return { url: `ws://${at}/ws`, health: `http://${at}/health`, match: open.match, rooms, stats, close };
+  return { url: `ws://${at}/ws`, health: `http://${at}/health`, match: open.match, rooms, publics, stats, close };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const E = process.env, [port = E.PORT || "8787", arena = E.ARENA || "yardnew", mode = E.MODE || "tdm", ...listed] = process.argv.slice(2);
