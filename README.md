@@ -9,7 +9,7 @@ On a fresh Ubuntu 24.04 (or later) server, as root:
 
     curl -sL https://raw.githubusercontent.com/Slumpz9/gunnrd-server/main/install.sh | bash
 
-Then open `http://142.93.188.191/`. QUICK PLAY joins a public match with whoever is online. To play with friends,
+Then open `http://142.93.188.191/` and press PLAY ONLINE. QUICK PLAY joins a public match with whoever is online. To play with friends,
 one player presses CREATE ROOM and reads out the code; the others type it and press JOIN ROOM.
 
 With a domain that points at the server, for https:

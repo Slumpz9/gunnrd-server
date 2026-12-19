@@ -61156,7 +61156,7 @@ var ARENAS = { yardfp: YARDFP, tidebreak: TIDEBREAK, yardnew: YARDNEW, bloom: BL
 var ARENA_LABELS = { yardfp: "FIRST PERSON", tidebreak: "TIDEBREAK", yardnew: "CROSSCUT", bloom: "BLOOM CIRCUIT", scrapfire: "SCRAPFIRE", yard2: "YARD v2 (top-down)", ...ALT_LABELS, yard1: "FIRST YARD (live)" };
 
 // src/net/protocol.js
-var PROTOCOL = 1;
+var PROTOCOL = 2;
 var SNAP_EVERY = 3;
 var NAME_MAX = 12;
 var CLASS_IDS = ["runner", "anchor", "spark", "scope"];
@@ -61255,7 +61255,19 @@ var PLAYER = [
 ];
 var ROW = Object.fromEntries(PLAYER.map(([k], i) => [k, i]));
 var PLAYER_STATS = ["kills", "deaths", "assists", "damage", "streak", "best", "shots", "hits", "heads"];
-var moments = (p) => ({ launch: !!p.launch, emote: p.emote ? [p.emote.id, r3(p.emote.t0)] : null, cast: p.cast ? p.cast.id || true : null, dash: !!p.dash, slide: !!p.slide, mantle: !!p.mantle, melee: p.melee ? r3(p.melee.t) : null, throwing: p.throwing ? r3(p.throwing.t) : null });
+var moments = (p) => {
+  const m = {};
+  if (p.launch) m.launch = true;
+  if (p.emote) m.emote = [p.emote.id, r3(p.emote.t0)];
+  if (p.cast) m.cast = p.cast.id || true;
+  if (p.dash) m.dash = true;
+  if (p.slide) m.slide = true;
+  if (p.mantle) m.mantle = true;
+  if (p.melee) m.melee = r3(p.melee.t);
+  if (p.throwing) m.throwing = r3(p.throwing.t);
+  for (const k in m) return m;
+  return 0;
+};
 var SKIP = /* @__PURE__ */ new Set(["box", "boxes", "cls", "weapon", "sidearm", "input", "player", "map", "hitIds", "readyAt"]);
 function plain(o) {
   const out = {};
@@ -61495,8 +61507,9 @@ var ROOMS_MAX = 16;
 var EMPTY_MS = 3e4;
 var PER_ADDRESS = 8;
 var PEOPLE_MAX = 160;
+var DEFLATE = { threshold: 200, serverNoContextTakeover: false, clientNoContextTakeover: true, serverMaxWindowBits: 13, zlibDeflateOptions: { level: 4, memLevel: 7 }, concurrencyLimit: 4 };
 var IDLE_S = 90;
-async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roomsMax = ROOMS_MAX, emptyAfter = EMPTY_MS, proxied = false, perAddress = PER_ADDRESS, peopleMax = PEOPLE_MAX, idleAfter = IDLE_S, log = null, ...rules } = {}) {
+async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roomsMax = ROOMS_MAX, emptyAfter = EMPTY_MS, proxied = false, perAddress = PER_ADDRESS, peopleMax = PEOPLE_MAX, idleAfter = IDLE_S, deflate = true, log = null, ...rules } = {}) {
   const say = (...a) => {
     if (log) log((/* @__PURE__ */ new Date()).toISOString(), ...a);
   };
@@ -61517,7 +61530,7 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
     server: web,
     path: "/ws",
     maxPayload: 512,
-    perMessageDeflate: false,
+    perMessageDeflate: deflate ? DEFLATE : false,
     verifyClient: (info) => (!info.origin || origins.includes(info.origin)) && wss.clients.size < peopleMax && (from.get(addressOf(info.req)) || 0) < perAddress
   });
   const hostRoom = (key, opts, pub = false) => {
