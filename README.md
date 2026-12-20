@@ -9,10 +9,15 @@ On a fresh Ubuntu 24.04 (or later) server, as root:
 
     curl -sL https://raw.githubusercontent.com/Slumpz9/gunnrd-server/main/install.sh | bash
 
-Then open `http://142.93.188.191/` and press PLAY ONLINE. QUICK PLAY joins a public match with whoever is online. To play with friends,
-one player presses CREATE ROOM and reads out the code; the others type it and press JOIN ROOM.
+Then open `https://142-93-188-191.sslip.io/` (encrypted; the certificate is fetched in the first minute). That free
+name needs no sign-up: sslip.io answers a name made of an address with that address. `http://142.93.188.191/` goes on
+working beside it, unencrypted, in case the certificate is slow to come or is refused.
 
-With a domain that points at the server, for https:
+QUICK PLAY puts you in a public match. Or one player presses CREATE ROOM and reads out the code; the others type it
+and press JOIN ROOM. The FRIENDS tab gives a player ID to add friends by, see who is online, and invite or join them;
+it works at the encrypted address only.
+
+With a name of your own that points at the server:
 
     curl -sL https://raw.githubusercontent.com/Slumpz9/gunnrd-server/main/install.sh | bash -s play.example.com
 
@@ -32,11 +37,14 @@ Running the command again updates the server to the newest kit.
     journalctl -u gunnrd -f                 the match server's log
     curl -s http://127.0.0.1:8787/health    rooms and players right now
     systemctl restart gunnrd                restart the match server
+    journalctl -u caddy -n 30               the web server's log (certificate trouble shows here)
+    cp /var/lib/gunnrd/players.json ~/      back up players' IDs and friends lists
 
 ## Limits
 
-No accounts: anyone with the address can play, and anyone with a room's code can join that room. In public matches
-players are shown call signs, not typed names, and a player who stands still for 90 seconds is replaced by a bot. At most 16 rooms
-and 160 connections. Without a domain nothing is encrypted.
+Anyone with the address can make a room, and anyone with a room's code can join it. At most 16 rooms and 160
+connections. A player ID has no password: it is a key kept in the player's own browser, and the server keeps only a
+hash of it, the ID, the chosen name and the friends list (`/var/lib/gunnrd/players.json`). There is no blocking or
+reporting of players yet.
 
 All rights reserved.

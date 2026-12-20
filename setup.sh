@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # GUNNRD online test: sets up a fresh Ubuntu server (22.04 or later) to serve the game and run its match rooms.
 #
-#   sudo ./setup.sh 203.0.113.5          no domain yet: plain http on the server's own address (not encrypted)
-#   sudo ./setup.sh play.example.com     with a domain pointed at this server: https, certificate fetched for you
+#   sudo ./setup.sh 203.0.113.5                             plain http on the server's own address (not encrypted)
+#   sudo ./setup.sh 203.0.113.5 203-0-113-5.sslip.io        https at a free name that needs no sign-up (sslip.io turns
+#                                                           such a name into the address in it); the address still works
+#   sudo ./setup.sh play.example.com                        a domain of your own pointed at this server: https only
 #   sudo ./setup.sh                      no domain, and the address is taken from this machine's first network address
 #
 # Run it from the unpacked kit folder. Safe to run again (a new kit, or to add the domain later).
@@ -11,8 +13,11 @@
 set -euo pipefail
 trap 'echo; echo "setup.sh stopped at line $LINENO. Nothing after that line was done. Send this screen to whoever is helping you."' ERR
 
-DOMAIN="${1:-}"; ADDRESS=""
-if [[ "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ADDRESS="$DOMAIN"; DOMAIN=""; fi
+# The arguments, in any order: the server's own address (numbers) and, or, a name that points at it.
+DOMAIN=""; ADDRESS=""
+for arg in "$@"; do
+  if [[ "$arg" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ADDRESS="$arg"; else DOMAIN="$arg"; fi
+done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "$(id -u)" = 0 ] || { echo "Run this with sudo."; exit 1; }
 [ -f "$HERE/gunnrd-server.mjs" ] && [ -f "$HERE/site/index.html" ] || { echo "Run this from the unpacked kit folder (gunnrd-server.mjs and site/ must be beside it)."; exit 1; }
@@ -39,11 +44,15 @@ rm -rf /opt/gunnrd/site.old
 chown -R root:root /opt/gunnrd
 chmod -R a+rX /opt/gunnrd
 
-if [ -n "$DOMAIN" ]; then
-  SITE="$DOMAIN"; ORIGIN="https://$DOMAIN"; URL="https://$DOMAIN/"
+# With a name: https at the name (Caddy fetches and renews the certificate). With the address as well, the address
+# goes on working over plain http beside it, so nothing is lost if the certificate is slow to come or is refused.
+if [ -n "$DOMAIN" ] && [ -n "$ADDRESS" ]; then
+  SITES="$DOMAIN http://$ADDRESS"; ORIGIN="https://$DOMAIN,http://$ADDRESS"; URL="https://$DOMAIN/"
+elif [ -n "$DOMAIN" ]; then
+  SITES="$DOMAIN"; ORIGIN="https://$DOMAIN"; URL="https://$DOMAIN/"
 else
   IP="${ADDRESS:-$(hostname -I | awk '{print $1}')}"
-  SITE=":80"; ORIGIN="http://$IP"; URL="http://$IP/"
+  SITES=":80"; ORIGIN="http://$IP"; URL="http://$IP/"
 fi
 
 echo "== the match server (a service that restarts itself)"
@@ -55,7 +64,10 @@ After=network.target
 [Service]
 User=gunnrd
 Group=gunnrd
-Environment=PORT=8787 ARENA=yardnew MODE=tdm PROXIED=1 ORIGINS=$ORIGIN
+Environment=PORT=8787 ARENA=yardnew MODE=tdm PROXIED=1 ORIGINS=$ORIGIN PLAYERS=/var/lib/gunnrd/players.json
+# (players' IDs and friends lists: /var/lib/gunnrd, made by systemd, this service's alone; copy players.json to back it up)
+StateDirectory=gunnrd
+StateDirectoryMode=0700
 ExecStart=/usr/bin/node /opt/gunnrd/gunnrd-server.mjs
 Restart=always
 RestartSec=2
@@ -74,19 +86,22 @@ systemctl enable -q gunnrd
 systemctl restart gunnrd
 
 echo "== the web server"
-cat > /etc/caddy/Caddyfile <<CADDY
-# GUNNRD online test (written by setup.sh)
-$SITE {
-	root * /opt/gunnrd/site
-	encode zstd gzip
-	@rooms path /ws /health
-	reverse_proxy @rooms 127.0.0.1:8787
-	@page path / /index.html
-	header @page Cache-Control "no-cache"
-	file_server
-}
-CADDY
-caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile >/dev/null 2>&1 || { caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile || true; echo "The web server's settings were not accepted (above)."; exit 1; }
+{
+  echo "# GUNNRD online test (written by setup.sh)"
+  echo "(gunnrd) {"
+  echo "	root * /opt/gunnrd/site"
+  echo "	encode zstd gzip"
+  echo "	@rooms path /ws /health"
+  echo "	reverse_proxy @rooms 127.0.0.1:8787"
+  echo "	@page path / /index.html"
+  echo "	header @page Cache-Control \"no-cache\""
+  echo "	file_server"
+  echo "}"
+  for site in $SITES; do echo "$site {"; echo "	import gunnrd"; echo "}"; done
+} > /etc/caddy/Caddyfile.new
+# (the new settings replace the old only if the web server accepts them: otherwise the game stays up as it was)
+caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile.new >/dev/null 2>&1 || { caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile.new || true; echo "The web server's new settings were not accepted (above). The old ones are still in use."; exit 1; }
+mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
 systemctl enable -q caddy
 systemctl restart caddy
 
@@ -102,6 +117,11 @@ if curl -s --max-time 5 http://127.0.0.1:8787/health | grep -q '"ok":true'; then
 if systemctl is-active -q caddy; then echo "The web server is running."; else echo "The web server is not running. See: journalctl -u caddy -n 50"; fi
 echo
 echo "Open this in a browser:  $URL"
-[ -n "$DOMAIN" ] || echo "(Plain http: fine for a first test with friends, not encrypted. Run  sudo ./setup.sh your.domain  once a domain points here.)"
+if [ -n "$DOMAIN" ]; then
+  echo "(Encrypted. The certificate is fetched in the background: give it a minute. If the page will not open,"
+  echo " see  journalctl -u caddy -n 30${ADDRESS:+ ; meanwhile http://$ADDRESS/ still works, without encryption}.)"
+else
+  echo "(Plain http: fine for a first test with friends, not encrypted.)"
+fi
 echo "Logs:    journalctl -u gunnrd -f"
 echo "Status:  curl -s http://127.0.0.1:8787/health"

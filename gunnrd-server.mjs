@@ -2338,7 +2338,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes, createHash } = __require("crypto");
+    var { randomBytes, createHash: createHash2 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -3035,7 +3035,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        const digest = createHash2("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3420,7 +3420,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http2 = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash } = __require("crypto");
+    var { createHash: createHash2 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3730,7 +3730,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        const digest = createHash2("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -3832,7 +3832,7 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // server/match-server.mjs
 import { once } from "node:events";
-import { randomInt } from "node:crypto";
+import { randomInt as randomInt2 } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 // src/data/classes.js
@@ -5081,10 +5081,10 @@ var NavGrid = class {
     return this.clear[i] >= r + 2;
   }
   /** On a map with levels: can a body go from cell a to its neighbour b? Up a step at most; down a step, or off a deck (`drop`). */
-  canStep(a, b, drop = 100) {
+  canStep(a, b, drop2 = 100) {
     if (!this.lv) return true;
     const d = this.floor[b] - this.floor[a];
-    return d <= this.step && d >= -drop;
+    return d <= this.step && d >= -drop2;
   }
   /** On a map with levels: a straight walk from a to b over walkable cells, never more than a step up or down. */
   walkLine(ax, ay, bx, by2, r) {
@@ -6828,7 +6828,7 @@ var World = class {
         if (undo) undo();
       }
     }
-    {
+    if (!p.holdMove) {
       const climbing = !!p.mantle;
       this.stepMove(p, inp, dt);
       if (this.fp && !climbing && p.z < this.fallKill) this.fell(p);
@@ -61164,6 +61164,11 @@ var ROOM_ARENAS = ["yardnew", "tidebreak", "bloom", "scrapfire"];
 var ROOM_MODES = ["tdm", "ffa", "cp"];
 var CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 var CODE_LENGTH = 4;
+var KEY_LENGTH = 25;
+var ID_LENGTH = 5;
+var FRIENDS_MAX = 100;
+var REQUESTS_MAX = 20;
+var LOBBY_DO = ["add", "accept", "decline", "cancel", "remove", "invite", "rename", "forget"];
 var HELD = ["fire", "reload", "ability", "walk", "jump", "crouch", "ads", "sprint", "melee", "throw"];
 var INPUT_KEYS = /* @__PURE__ */ new Set(["seq", "at", "emote", "mx", "my", "aim", "pitch", "slot", "moveScale", ...HELD]);
 var PITCH_MAX = 1.3;
@@ -61179,6 +61184,11 @@ function cleanName(s) {
 function cleanHello(d) {
   if (!d || typeof d !== "object" || Array.isArray(d) || d.v !== PROTOCOL || !CLASS_IDS.includes(d.classId)) return null;
   const hello = { name: cleanName(d.name), classId: d.classId };
+  if (d.key !== void 0) {
+    const key = cleanKey(d.key);
+    if (!key) return null;
+    hello.key = key;
+  }
   if ([d.create, d.code, d.quick].filter((v) => v !== void 0).length > 1) return null;
   if (d.create !== void 0) {
     const c = d.create;
@@ -61193,6 +61203,31 @@ function cleanHello(d) {
     hello.quick = { mode: d.quick.mode };
   }
   return hello;
+}
+var lettersOnly = (v, max) => typeof v === "string" && v.length <= max ? v.replace(/[\s-]/g, "").toUpperCase() : "";
+var allLetters = (s) => [...s].every((ch) => CODE_LETTERS.includes(ch));
+function cleanKey(v) {
+  const key = lettersOnly(v, 64);
+  return key.length === KEY_LENGTH && allLetters(key) ? key : null;
+}
+function cleanPlayerId(v) {
+  let s = lettersOnly(v, 24);
+  if (s.length === ID_LENGTH + 3 && s.startsWith("GUN")) s = s.slice(3);
+  return s.length === ID_LENGTH && allLetters(s) ? `GUN-${s}` : null;
+}
+function cleanLobbyHello(d) {
+  if (!d || typeof d !== "object" || Array.isArray(d) || d.v !== PROTOCOL || d.lobby !== true) return null;
+  const key = cleanKey(d.key);
+  if (!key || d.make !== void 0 && typeof d.make !== "boolean") return null;
+  return { key, name: d.name === void 0 ? null : cleanName(d.name), make: d.make === true };
+}
+function cleanLobbyMessage(d) {
+  if (!d || typeof d !== "object" || Array.isArray(d) || !LOBBY_DO.includes(d.do)) return null;
+  for (const k of Object.keys(d)) if (k !== "do" && k !== "id" && k !== "name") return null;
+  if (d.do === "forget") return d.id === void 0 && d.name === void 0 ? { do: "forget" } : null;
+  if (d.do === "rename") return typeof d.name === "string" && d.id === void 0 ? { do: "rename", name: cleanName(d.name) } : null;
+  const id = cleanPlayerId(d.id);
+  return id && d.name === void 0 ? { do: d.do, id } : null;
 }
 function cleanCode(v) {
   const code = String(v ?? "").trim().toUpperCase();
@@ -61303,7 +61338,9 @@ function publicSnapshot(world) {
 var ORDER = ["runner", "anchor", "spark", "scope"];
 var BOT_NAMES = ["VOLT", "RIVET", "KESTREL", "NOMAD", "PIXEL", "TALON", "ECHO", "BRIAR"];
 var QUEUE_MAX = 8;
-var CATCH_UP = 3;
+var EXTRA_MAX = 6;
+var SLACK = 6;
+var ONCE = ["fire", "reload", "ability", "melee", "throw"];
 var REWIND_MAX = 18;
 var PAST = 64;
 var HOLD_TICKS = 12;
@@ -61378,6 +61415,7 @@ var MatchRoom = class {
     const p = free[0];
     this.seats.set(p.id, { idle: 0, ...seat, queue: [], held: 0, at: null, spent: 0, t0: this.tick, botName: p.name, lastAim: null });
     p.isBot = false;
+    p.holdMove = false;
     p.name = this.callsigns ? this.sign(name) : cleanName(name);
     p.input = makeInput();
     this.bots.brains.delete(p.id);
@@ -61401,9 +61439,9 @@ var MatchRoom = class {
   idle(ticks) {
     return [...this.seats].filter(([, seat]) => seat.idle >= ticks).map(([pid]) => pid);
   }
-  /** A person takes a bot's place. Returns the hero's id, or null when every place is a person's. */
-  join({ name, classId }) {
-    const pid = this.sit(name, classId, null, { ack: 0 });
+  /** A person takes a bot's place (on `team` if one is named: a friend's side). Returns the hero's id, or null when there is no bot's place left for them. */
+  join({ name, classId, team = null }) {
+    const pid = this.sit(name, classId, team, { ack: 0 });
     if (pid !== null) this.note({ type: "joined", pid, name: this.world.players.find((p) => p.id === pid).name });
     return pid;
   }
@@ -61413,6 +61451,7 @@ var MatchRoom = class {
     if (!seat || !p) return false;
     this.seats.delete(pid);
     p.isBot = true;
+    p.holdMove = false;
     p.name = seat.botName;
     p.input = makeInput();
     p.input.aim = p.aim;
@@ -61457,32 +61496,45 @@ var MatchRoom = class {
     const w = this.world;
     for (const [pid, seat] of this.seats) {
       const p = w.players.find((q) => q.id === pid);
-      let used = null;
-      if (seat.queue.length >= CATCH_UP && seat.spent < this.tick - seat.t0 + 2 && p.alive && w.match.state === "active") {
-        const extra = seat.queue.shift();
-        seat.spent++;
-        if (extra.emote) w.startEmote(p, extra.emote);
-        w.stepMove(p, { ...makeInput(), ...extra.input }, SIM_DT);
-      }
-      if (seat.queue.length) {
-        used = seat.queue.shift();
-        seat.spent++;
-      }
-      if (used) {
-        p.input = { ...makeInput(), ...used.input };
-        seat.ack = used.seq;
-        seat.held = 0;
-        seat.at = used.at;
-        if (used.emote) w.startEmote(p, used.emote);
-        const i = used.input, still = !i.mx && !i.my && !used.emote && !BUTTONS.some((k) => i[k]) && seat.lastAim !== null && Math.abs(i.aim - seat.lastAim) < 1e-4;
+      const active = p.alive && w.match.state === "active", budget = this.tick - seat.t0 + SLACK, carry = {};
+      const seen = (x) => {
+        const i = x.input, still = !i.mx && !i.my && !x.emote && !BUTTONS.some((k) => i[k]) && seat.lastAim !== null && Math.abs(i.aim - seat.lastAim) < 1e-4;
         seat.idle = still ? seat.idle + 1 : 0;
         seat.lastAim = i.aim;
-      } else seat.idle++;
-      if (!used && ++seat.held === HOLD_TICKS) {
-        const aim = p.input.aim, pitch = p.input.pitch;
-        p.input = makeInput();
-        p.input.aim = aim;
-        p.input.pitch = pitch;
+        seat.ack = x.seq;
+        seat.at = x.at;
+        if (x.emote) w.startEmote(p, x.emote);
+      };
+      for (let n = 0; seat.queue.length > 1 && n < EXTRA_MAX; n++) {
+        const x = seat.queue.shift();
+        seen(x);
+        if (!active || seat.spent >= budget) continue;
+        seat.spent++;
+        for (const k of ONCE) if (x.input[k]) carry[k] = true;
+        if (x.input.slot !== void 0) carry.slot = x.input.slot;
+        w.stepMove(p, { ...makeInput(), ...x.input }, SIM_DT);
+      }
+      const used = seat.queue.length ? seat.queue.shift() : null;
+      if (used) {
+        seen(used);
+        seat.spent++;
+        seat.held = 0;
+        p.holdMove = false;
+        p.input = { ...makeInput(), ...carry, ...used.input };
+        for (const k of ONCE) if (carry[k]) p.input[k] = true;
+      } else {
+        seat.idle++;
+        if (++seat.held < HOLD_TICKS) p.holdMove = active;
+        else {
+          p.holdMove = false;
+          seat.spent++;
+          if (seat.held === HOLD_TICKS) {
+            const aim = p.input.aim, pitch = p.input.pitch;
+            p.input = makeInput();
+            p.input.aim = aim;
+            p.input.pitch = pitch;
+          }
+        }
       }
     }
     this.bots.update(SIM_DT);
@@ -61499,6 +61551,219 @@ var MatchRoom = class {
   }
 };
 
+// server/players.mjs
+import fs from "node:fs";
+import { createHash, randomInt } from "node:crypto";
+var DAY = 864e5;
+var hashKey = (key) => createHash("sha256").update(`gunnrd-player:${key}`).digest("hex");
+var drop = (list, id) => {
+  const i = list.indexOf(id);
+  if (i >= 0) list.splice(i, 1);
+  return i >= 0;
+};
+var ids = (v, max) => Array.isArray(v) ? [...new Set(v.map(cleanPlayerId).filter(Boolean))].slice(0, max) : [];
+var Players = class {
+  constructor({ file = null, max = 2e4, now = Date.now, saveAfter = 1500, forgetAfter = 180 * DAY, log = null } = {}) {
+    this.file = file;
+    this.max = max;
+    this.now = now;
+    this.saveAfter = saveAfter;
+    this.log = log || (() => {
+    });
+    this.byHash = /* @__PURE__ */ new Map();
+    this.ids = /* @__PURE__ */ new Map();
+    this.timer = null;
+    this.writing = false;
+    this.unsaved = false;
+    if (file) this.load(forgetAfter);
+  }
+  get count() {
+    return this.ids.size;
+  }
+  find(key) {
+    return this.byHash.get(hashKey(key)) || null;
+  }
+  byId(id) {
+    return this.ids.get(id) || null;
+  }
+  /** A new player for a key not seen before; null when no more can be made. */
+  make(key, name) {
+    const hash = hashKey(key);
+    if (this.byHash.has(hash) || this.ids.size >= this.max) return null;
+    let id = null;
+    for (let i = 0; i < 200 && !id; i++) {
+      let c = "GUN-";
+      for (let k = 0; k < ID_LENGTH; k++) c += CODE_LETTERS[randomInt(CODE_LETTERS.length)];
+      if (!this.ids.has(c)) id = c;
+    }
+    if (!id) return null;
+    const day = this.today(), rec = { id, hash, name: cleanName(name), friends: [], requests: [], sent: [], made: day, seen: day };
+    this.byHash.set(hash, rec);
+    this.ids.set(id, rec);
+    this.changed();
+    return rec;
+  }
+  today() {
+    return Math.floor(this.now() / DAY) * DAY;
+  }
+  seen(rec) {
+    const day = this.today();
+    if (rec.seen !== day) {
+      rec.seen = day;
+      this.changed();
+    }
+  }
+  rename(rec, name) {
+    const n = cleanName(name);
+    if (n !== rec.name) {
+      rec.name = n;
+      this.changed();
+    }
+    return { touched: [] };
+  }
+  befriend(a, b) {
+    if (a.friends.length >= FRIENDS_MAX) return { error: "your list is full" };
+    if (b.friends.length >= FRIENDS_MAX) return { error: "their list is full" };
+    for (const [x, y] of [[a, b], [b, a]]) {
+      drop(x.requests, y.id);
+      drop(x.sent, y.id);
+      x.friends.push(y.id);
+    }
+    this.changed();
+    return { touched: [b.id], friends: true };
+  }
+  /** Ask a player, by ID, to be friends. If they had already asked, or had been declined by me before, it is agreed at once. */
+  add(me, id) {
+    const them = this.byId(id);
+    if (id === me.id) return { error: "yourself" };
+    if (!them) return { error: "no such id" };
+    if (me.friends.includes(id)) return { error: "already friends" };
+    if (me.requests.includes(id) || them.sent.includes(me.id)) return this.befriend(me, them);
+    if (me.sent.includes(id)) return { error: "already asked" };
+    if (me.sent.length >= REQUESTS_MAX) return { error: "too many requests" };
+    me.sent.push(id);
+    const shown = them.requests.length < REQUESTS_MAX;
+    if (shown) them.requests.push(me.id);
+    this.changed();
+    return { touched: shown ? [id] : [] };
+  }
+  accept(me, id) {
+    const them = this.byId(id);
+    if (!me.requests.includes(id)) return { error: "no such request" };
+    if (!them) {
+      drop(me.requests, id);
+      this.changed();
+      return { error: "no such id" };
+    }
+    return this.befriend(me, them);
+  }
+  decline(me, id) {
+    if (!drop(me.requests, id)) return { error: "no such request" };
+    this.changed();
+    return { touched: [] };
+  }
+  /** Take back a request I made. */
+  cancel(me, id) {
+    if (!drop(me.sent, id)) return { error: "no such request" };
+    const them = this.byId(id), told = them ? drop(them.requests, me.id) : false;
+    this.changed();
+    return { touched: told ? [id] : [] };
+  }
+  remove(me, id) {
+    if (!drop(me.friends, id)) return { error: "not a friend" };
+    const them = this.byId(id);
+    if (them) drop(them.friends, me.id);
+    this.changed();
+    return { touched: them ? [id] : [] };
+  }
+  /** Delete a player and every mention of them. Returns the IDs of those whose lists changed. */
+  forget(rec) {
+    const touched = [];
+    this.byHash.delete(rec.hash);
+    this.ids.delete(rec.id);
+    for (const other of this.ids.values()) {
+      const a = drop(other.friends, rec.id), b = drop(other.requests, rec.id), c = drop(other.sent, rec.id);
+      if (a || b || c) touched.push(other.id);
+    }
+    this.changed();
+    return { touched };
+  }
+  // ---- the file ----
+  load(forgetAfter) {
+    let text;
+    try {
+      text = fs.readFileSync(this.file, "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT") return;
+      throw err;
+    }
+    let data;
+    try {
+      data = JSON.parse(text);
+      if (!data || !Array.isArray(data.players)) throw new Error("not a players file");
+    } catch (err) {
+      const aside = `${this.file}.broken-${this.now()}`;
+      fs.renameSync(this.file, aside);
+      this.log("players: the file could not be read and was set aside as", aside, "-", err.message);
+      return;
+    }
+    const old = this.now() - forgetAfter;
+    for (const r of data.players) {
+      const id = r && cleanPlayerId(r.id);
+      if (!id || typeof r.hash !== "string" || !/^[0-9a-f]{64}$/.test(r.hash) || this.ids.has(id) || this.byHash.has(r.hash)) continue;
+      const rec = { id, hash: r.hash, name: cleanName(r.name), friends: ids(r.friends, FRIENDS_MAX), requests: ids(r.requests, REQUESTS_MAX), sent: ids(r.sent, REQUESTS_MAX), made: +r.made || 0, seen: +r.seen || 0 };
+      if (rec.seen < old && !rec.friends.length) continue;
+      this.byHash.set(rec.hash, rec);
+      this.ids.set(id, rec);
+    }
+    for (const rec of this.ids.values()) for (const k of ["friends", "requests", "sent"]) rec[k] = rec[k].filter((id) => id !== rec.id && this.ids.has(id));
+    for (const rec of this.ids.values()) rec.friends = rec.friends.filter((id) => this.ids.get(id).friends.includes(rec.id));
+  }
+  text() {
+    return JSON.stringify({ v: 1, players: [...this.ids.values()] });
+  }
+  changed() {
+    this.unsaved = true;
+    if (!this.file || this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.write();
+    }, this.saveAfter);
+    if (this.timer.unref) this.timer.unref();
+  }
+  /** Written beside the file and moved into its place, so a stop halfway leaves the old file whole. */
+  async write() {
+    if (this.writing) {
+      this.changed();
+      return;
+    }
+    this.writing = true;
+    this.unsaved = false;
+    try {
+      await fs.promises.writeFile(`${this.file}.tmp`, this.text(), { mode: 384 });
+      await fs.promises.rename(`${this.file}.tmp`, this.file);
+    } catch (err) {
+      this.unsaved = true;
+      this.log("players: could not save:", err.message);
+    } finally {
+      this.writing = false;
+    }
+  }
+  /** At once, for a stop. */
+  flush() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    if (!this.file || !this.unsaved) return;
+    try {
+      fs.writeFileSync(`${this.file}.tmp-stop`, this.text(), { mode: 384 });
+      fs.renameSync(`${this.file}.tmp-stop`, this.file);
+      this.unsaved = false;
+    } catch (err) {
+      this.log("players: could not save:", err.message);
+    }
+  }
+};
+
 // server/match-server.mjs
 var HELLO_MS = 5e3;
 var MAX_PER_SECOND = 90;
@@ -61508,15 +61773,19 @@ var EMPTY_MS = 3e4;
 var PER_ADDRESS = 8;
 var PEOPLE_MAX = 160;
 var DEFLATE = { threshold: 200, serverNoContextTakeover: false, clientNoContextTakeover: true, serverMaxWindowBits: 13, zlibDeflateOptions: { level: 4, memLevel: 7 }, concurrencyLimit: 4 };
+var IDS_PER_HOUR = 10;
+var LOBBY_PER_10S = 30;
+var INVITE_GAP_MS = 5e3;
+var LOBBY_PING_MS = 25e3;
 var IDLE_S = 90;
-async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roomsMax = ROOMS_MAX, emptyAfter = EMPTY_MS, proxied = false, perAddress = PER_ADDRESS, peopleMax = PEOPLE_MAX, idleAfter = IDLE_S, deflate = true, log = null, ...rules } = {}) {
+async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roomsMax = ROOMS_MAX, emptyAfter = EMPTY_MS, proxied = false, perAddress = PER_ADDRESS, peopleMax = PEOPLE_MAX, idleAfter = IDLE_S, deflate = true, log = null, players = null, idsPerHour = IDS_PER_HOUR, inviteGap = INVITE_GAP_MS, ...rules } = {}) {
   const say = (...a) => {
     if (log) log((/* @__PURE__ */ new Date()).toISOString(), ...a);
   };
   const from = /* @__PURE__ */ new Map();
   const addressOf = (req) => proxied && String(req.headers["x-forwarded-for"] || "").split(",").pop().trim() || req.socket.remoteAddress || "?";
   let closed = false;
-  const stats = () => ({ ok: true, rooms: rooms.size, quick: publics.size, people: [open, ...rooms.values(), ...publics.values()].reduce((n, R) => n + R.peers.size, 0), protocol: PROTOCOL });
+  const stats = () => ({ ok: true, rooms: rooms.size, quick: publics.size, people: [open, ...rooms.values(), ...publics.values()].reduce((n, R) => n + R.peers.size, 0), protocol: PROTOCOL, ids: !!players });
   const web = http.createServer((req, res) => {
     if (req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
@@ -61533,10 +61802,132 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
     perMessageDeflate: deflate ? DEFLATE : false,
     verifyClient: (info) => (!info.origin || origins.includes(info.origin)) && wss.clients.size < peopleMax && (from.get(addressOf(info.req)) || 0) < perAddress
   });
+  const here = /* @__PURE__ */ new Map();
+  const made2 = /* @__PURE__ */ new Map();
+  const mayMake = (addr) => {
+    const now = Date.now(), m = made2.get(addr);
+    if (made2.size > 5e3) made2.clear();
+    if (!m || now - m[1] > 36e5) {
+      made2.set(addr, [1, now]);
+      return true;
+    }
+    return ++m[0] <= idsPerHour;
+  };
+  const whereIs = (id) => {
+    let on = 0, room = null, full = false;
+    for (const m of here.get(id) || []) {
+      if (!m.room || m.pid === null) {
+        on = Math.max(on, 1);
+        continue;
+      }
+      const Q = m.room, code = Q.shown(m.pid);
+      on = 2;
+      full = Q.match.people >= 8;
+      if (code && !full) room = { code, arena: Q.match.arena, mode: Q.match.mode, pub: Q.pub };
+      break;
+    }
+    return { on, room, full };
+  };
+  const viewOf = (rec) => ({
+    me: { id: rec.id, name: rec.name },
+    friends: rec.friends.map((id) => {
+      const f = players.byId(id), w = whereIs(id);
+      return { id, name: f ? f.name : "?", on: w.on, ...w.room ? { room: w.room } : {} };
+    }),
+    requests: [...rec.requests],
+    sent: [...rec.sent]
+  });
+  const tell = (id, extra = null) => {
+    const rec = players && players.byId(id);
+    if (!rec) return;
+    let body = null;
+    for (const m of here.get(id) || []) if (m.lobby && m.peer.readyState === import_websocket.default.OPEN) m.peer.send(body ||= JSON.stringify({ lobby: viewOf(rec), ...extra }));
+  };
+  const tellFriends = (rec) => {
+    for (const id of rec.friends) if (here.has(id)) tell(id);
+  };
+  const arrive = (me, rec) => {
+    me.player = rec;
+    let set = here.get(rec.id);
+    if (!set) here.set(rec.id, set = /* @__PURE__ */ new Set());
+    set.add(me);
+    players.seen(rec);
+  };
+  const depart = (me) => {
+    const rec = me.player;
+    if (!rec) return;
+    me.player = null;
+    const set = here.get(rec.id);
+    if (set) {
+      set.delete(me);
+      if (!set.size) here.delete(rec.id);
+    }
+    tellFriends(rec);
+  };
+  const lobbySays = (me, data) => {
+    const rec = me.player, now = performance.now(), m = cleanLobbyMessage(data);
+    if (!m) {
+      me.peer.close(1008, "bad message");
+      return;
+    }
+    if (now - me.since >= 1e4) {
+      me.since = now;
+      me.acts = 0;
+    }
+    if (++me.acts > LOBBY_PER_10S) {
+      me.peer.close(1008, "too much");
+      return;
+    }
+    const answer = (o) => {
+      if (me.peer.readyState === import_websocket.default.OPEN) me.peer.send(JSON.stringify(o));
+    };
+    if (m.do === "invite") {
+      const w = whereIs(rec.id), to = [...here.get(m.id) || []].filter((f) => f.lobby && f.peer.readyState === import_websocket.default.OPEN);
+      if (!rec.friends.includes(m.id)) answer({ error: "not a friend" });
+      else if (!w.room) answer({ error: w.full ? "room full" : "not in a room" });
+      else if (now - (me.asked.get(m.id) ?? -Infinity) < inviteGap) answer({ error: "slow down" });
+      else if (!to.length || whereIs(m.id).on !== 1) answer({ error: "not available" });
+      else {
+        me.asked.set(m.id, now);
+        const body = JSON.stringify({ invite: { id: rec.id, name: rec.name, room: w.room } });
+        for (const f of to) f.peer.send(body);
+        answer({ ok: "invite" });
+      }
+      return;
+    }
+    if (m.do === "forget") {
+      const mine = [...here.get(rec.id) || []], { touched } = players.forget(rec);
+      here.delete(rec.id);
+      for (const c of mine) {
+        c.player = null;
+        if (c.lobby) c.peer.close(1e3, "forgotten");
+      }
+      for (const id of touched) tell(id);
+      say("player", rec.id, "forgotten");
+      return;
+    }
+    const r = players[m.do](rec, m.do === "rename" ? m.name : m.id);
+    if (r.error) {
+      answer({ error: r.error, lobby: viewOf(rec) });
+      return;
+    }
+    tell(rec.id, { ok: m.do });
+    for (const id of r.touched) tell(id);
+    if (m.do === "rename") tellFriends(rec);
+  };
+  const pinger = players ? setInterval(() => {
+    for (const set of here.values()) for (const m of set) if (m.lobby && m.peer.readyState === import_websocket.default.OPEN) m.peer.ping();
+  }, LOBBY_PING_MS) : null;
+  if (pinger) pinger.unref();
   const hostRoom = (key, opts, pub = false) => {
     const code = pub ? null : key, list = () => pub ? publics : rooms, idleTicks = Math.round(idleAfter * 60);
     const R = { code, key, pub, match: new MatchRoom(opts), peers: /* @__PURE__ */ new Map(), timer: null, started: 0, startTick: 0, gone: null };
-    const welcome = (pid) => ({ you: pid, code, public: pub, arena: R.match.arena, mode: R.match.mode, tick: R.match.tick, scoreLimit: R.match.world.match.scoreLimit, timeLimit: R.match.world.match.timeLimit });
+    const shown = (pid) => {
+      if (!pub) return code;
+      const p = R.match.world.players.find((q) => q.id === pid);
+      return R.invites[R.match.world.ffa || !p ? 0 : p.team] || null;
+    };
+    const welcome = (pid) => ({ you: pid, code: shown(pid), public: pub, arena: R.match.arena, mode: R.match.mode, tick: R.match.tick, scoreLimit: R.match.world.match.scoreLimit, timeLimit: R.match.world.match.timeLimit });
     const run = () => {
       if (closed || !R.peers.size) {
         R.timer = null;
@@ -61548,8 +61939,10 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
       } catch (err) {
         say("room", key || "open", "stopped by an error:", err && err.stack || err);
         for (const s of R.peers.keys()) s.close(1011, "room error");
-        if (key) list().delete(key);
-        else R.match = new MatchRoom(opts);
+        if (key) {
+          list().delete(key);
+          for (const c of R.invites) invites.delete(c);
+        } else R.match = new MatchRoom(opts);
         R.timer = null;
         return;
       }
@@ -61562,6 +61955,7 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
           } else if (s.readyState === import_websocket.default.OPEN) s.send(JSON.stringify({ next: welcome(me.pid) }));
         }
         R.match.moved = null;
+        for (const me of R.peers.values()) if (me.player) tellFriends(me.player);
       }
       if (pub && R.match.tick % 60 === 0) {
         const away = new Set(R.match.idle(idleTicks));
@@ -61599,28 +61993,40 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
         if (!R.peers.size) {
           clearTimeout(R.timer);
           list().delete(key);
+          for (const c of R.invites) invites.delete(c);
           say("room", key, "closed");
         }
       }, emptyAfter);
     };
+    R.shown = shown;
+    R.invites = [];
+    if (pub) for (let side = 0; side < (R.match.world.ffa ? 1 : 2); side++) {
+      const c = newCode();
+      if (c) {
+        R.invites.push(c);
+        invites.set(c, { R, team: R.match.world.ffa ? null : side });
+      }
+    }
     return R;
   };
-  const open = hostRoom(null, rules), rooms = /* @__PURE__ */ new Map(), publics = /* @__PURE__ */ new Map();
-  let publicN = 0;
+  const invites = /* @__PURE__ */ new Map();
   const newCode = () => {
     for (let i = 0; i < 200; i++) {
       let c = "";
-      for (let k = 0; k < CODE_LENGTH; k++) c += CODE_LETTERS[randomInt(CODE_LETTERS.length)];
-      if (!rooms.has(c)) return c;
+      for (let k = 0; k < CODE_LENGTH; k++) c += CODE_LETTERS[randomInt2(CODE_LETTERS.length)];
+      if (!rooms.has(c) && !invites.has(c)) return c;
     }
     return null;
   };
+  const open = hostRoom(null, rules), rooms = /* @__PURE__ */ new Map(), publics = /* @__PURE__ */ new Map();
+  let publicN = 0;
   wss.on("connection", (peer, req) => {
-    const me = { pid: null, room: null }, addr = addressOf(req);
+    const me = { pid: null, room: null, peer, lobby: false, player: null, since: 0, acts: 0, asked: /* @__PURE__ */ new Map() }, addr = addressOf(req), page = req.headers.origin || "";
+    const safe = !page || page.startsWith("https://") || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(page);
     let count = 0, period = performance.now();
     from.set(addr, (from.get(addr) || 0) + 1);
     const late = setTimeout(() => {
-      if (me.pid === null) peer.close(1008, "no hello");
+      if (me.pid === null && !me.lobby) peer.close(1008, "no hello");
     }, HELLO_MS);
     peer.on("error", () => peer.terminate());
     peer.on("close", () => {
@@ -61629,6 +62035,7 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
       if (n > 0) from.set(addr, n);
       else from.delete(addr);
       if (me.room) me.room.exit(peer, me);
+      depart(me);
     });
     peer.on("message", (raw, binary) => {
       const now = performance.now();
@@ -61651,14 +62058,55 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
         me.room.match.accept(me.pid, data);
         return;
       }
+      if (me.lobby) {
+        lobbySays(me, data);
+        return;
+      }
+      if (data && typeof data === "object" && data.lobby !== void 0) {
+        const hi = cleanLobbyHello(data);
+        if (!players) {
+          peer.close(1008, "no accounts");
+          return;
+        }
+        if (!safe) {
+          peer.close(1008, "needs https");
+          return;
+        }
+        if (!hi) {
+          peer.close(1008, "bad hello");
+          return;
+        }
+        let rec = players.find(hi.key);
+        if (!rec && !hi.make) {
+          peer.close(1008, "no such player");
+          return;
+        }
+        if (!rec && !(mayMake(addr) && (rec = players.make(hi.key, hi.name ?? "PLAYER")))) {
+          peer.close(1013, "no id free");
+          return;
+        } else if (hi.name && hi.name !== rec.name) players.rename(rec, hi.name);
+        clearTimeout(late);
+        me.lobby = true;
+        arrive(me, rec);
+        peer.send(JSON.stringify({ v: PROTOCOL, lobby: viewOf(rec) }));
+        tellFriends(rec);
+        return;
+      }
       const hello = cleanHello(data);
       if (!hello) {
         peer.close(1008, "bad hello");
         return;
       }
+      const known = hello.key && players && safe ? players.find(hello.key) : null;
+      delete hello.key;
       let R = open;
       if (hello.code) {
         R = rooms.get(hello.code);
+        const side = !R && invites.get(hello.code);
+        if (side) {
+          R = side.R;
+          hello.team = side.team;
+        }
         if (!R) {
           peer.close(1008, "no such room");
           return;
@@ -61669,7 +62117,7 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
           peer.close(1013, "no room free");
           return;
         }
-        R = hostRoom(code, { ...rules, arena: hello.create.arena, mode: hello.create.mode, seed: 1e3 + randomInt(1e6) });
+        R = hostRoom(code, { ...rules, arena: hello.create.arena, mode: hello.create.mode, seed: 1e3 + randomInt2(1e6) });
         rooms.set(code, R);
         say("room", code, "made:", hello.create.arena, hello.create.mode);
       } else if (hello.quick) {
@@ -61679,13 +62127,20 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
             peer.close(1013, "no room free");
             return;
           }
-          const key = `quick-${++publicN}`, arena = ROOM_ARENAS[randomInt(ROOM_ARENAS.length)];
-          R = hostRoom(key, { ...rules, arena, mode: hello.quick.mode, seed: 1e3 + randomInt(1e6), callsigns: true }, true);
+          const key = `quick-${++publicN}`, arena = ROOM_ARENAS[randomInt2(ROOM_ARENAS.length)];
+          R = hostRoom(key, { ...rules, arena, mode: hello.quick.mode, seed: 1e3 + randomInt2(1e6), callsigns: true }, true);
           publics.set(key, R);
           say("room", key, "made:", arena, hello.quick.mode);
         }
       }
-      if (!R.enter(peer, me, hello)) peer.close(1013, "room full");
+      if (!R.enter(peer, me, hello)) {
+        peer.close(1013, "room full");
+        return;
+      }
+      if (known) {
+        arrive(me, known);
+        tellFriends(known);
+      }
     });
   });
   web.listen(port, host);
@@ -61693,6 +62148,8 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
   const close = () => {
     if (closed) return;
     closed = true;
+    clearInterval(pinger);
+    if (players) players.flush();
     for (const R of [open, ...rooms.values(), ...publics.values()]) {
       clearTimeout(R.timer);
       clearTimeout(R.gone);
@@ -61702,13 +62159,14 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
     web.close();
   };
   const at = `${host === "0.0.0.0" ? "127.0.0.1" : host}:${web.address().port}`;
-  return { url: `ws://${at}/ws`, health: `http://${at}/health`, match: open.match, rooms, publics, stats, close };
+  return { url: `ws://${at}/ws`, health: `http://${at}/health`, match: open.match, rooms, publics, players, stats, close };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const E = process.env, [port = E.PORT || "8787", arena = E.ARENA || "yardnew", mode = E.MODE || "tdm", ...listed] = process.argv.slice(2);
   const origins = listed.length ? listed : (E.ORIGINS || "").split(",").map((s2) => s2.trim()).filter(Boolean);
-  const s = await openMatchServer({ port: +port, arena, mode, origins, proxied: E.PROXIED === "1", log: E.QUIET === "1" ? null : console.log });
-  console.log(`GUNNRD match rooms on ${s.url} (open room: ${arena}, ${mode}); browser pages allowed: ${origins.join(", ") || "none"}${E.PROXIED === "1" ? "; behind the web server" : ""}`);
+  const players = E.PLAYERS ? new Players({ file: E.PLAYERS, log: console.log }) : null;
+  const s = await openMatchServer({ port: +port, arena, mode, origins, proxied: E.PROXIED === "1", log: E.QUIET === "1" ? null : console.log, players });
+  console.log(`GUNNRD match rooms on ${s.url} (open room: ${arena}, ${mode}); browser pages allowed: ${origins.join(", ") || "none"}${E.PROXIED === "1" ? "; behind the web server" : ""}${players ? `; ${players.count} players with an ID in ${E.PLAYERS}` : "; no player IDs"}`);
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => {
     console.log("stopping");
     s.close();
