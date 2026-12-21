@@ -61553,7 +61553,39 @@ var MatchRoom = class {
 
 // server/players.mjs
 import fs from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { randomUUID } from "node:crypto";
 import { createHash, randomInt } from "node:crypto";
+var isWindows = process.platform === "win32";
+var ownerSid;
+function ownerArgs(tmp) {
+  ownerSid ||= execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).match(/S-1-\d+(?:-\d+)+/)?.[0];
+  if (!ownerSid) throw Error("Cannot determine the owner of the player store");
+  return [tmp, "/inheritance:r", "/grant:r", "*" + ownerSid + ":F"];
+}
+async function persist(file, text) {
+  const tmp = file + ".tmp-" + randomUUID();
+  await fs.promises.writeFile(tmp, "", { flag: "wx", mode: 384 });
+  try {
+    if (isWindows) await promisify(execFile)("icacls.exe", ownerArgs(tmp), { windowsHide: true });
+    await fs.promises.writeFile(tmp, text);
+    await fs.promises.rename(tmp, file);
+  } finally {
+    await fs.promises.rm(tmp, { force: true });
+  }
+}
+function persistSync(file, text) {
+  const tmp = file + ".tmp-" + randomUUID();
+  fs.writeFileSync(tmp, "", { flag: "wx", mode: 384 });
+  try {
+    if (isWindows) execFileSync("icacls.exe", ownerArgs(tmp), { windowsHide: true });
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
 var DAY = 864e5;
 var hashKey = (key) => createHash("sha256").update(`gunnrd-player:${key}`).digest("hex");
 var drop = (list, id) => {
@@ -61740,8 +61772,7 @@ var Players = class {
     this.writing = true;
     this.unsaved = false;
     try {
-      await fs.promises.writeFile(`${this.file}.tmp`, this.text(), { mode: 384 });
-      await fs.promises.rename(`${this.file}.tmp`, this.file);
+      await persist(this.file, this.text());
     } catch (err) {
       this.unsaved = true;
       this.log("players: could not save:", err.message);
@@ -61755,8 +61786,7 @@ var Players = class {
     this.timer = null;
     if (!this.file || !this.unsaved) return;
     try {
-      fs.writeFileSync(`${this.file}.tmp-stop`, this.text(), { mode: 384 });
-      fs.renameSync(`${this.file}.tmp-stop`, this.file);
+      persistSync(this.file, this.text());
       this.unsaved = false;
     } catch (err) {
       this.log("players: could not save:", err.message);
@@ -61778,7 +61808,7 @@ var LOBBY_PER_10S = 30;
 var INVITE_GAP_MS = 5e3;
 var LOBBY_PING_MS = 25e3;
 var IDLE_S = 90;
-async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roomsMax = ROOMS_MAX, emptyAfter = EMPTY_MS, proxied = false, perAddress = PER_ADDRESS, peopleMax = PEOPLE_MAX, idleAfter = IDLE_S, deflate = true, log = null, players = null, idsPerHour = IDS_PER_HOUR, inviteGap = INVITE_GAP_MS, ...rules } = {}) {
+async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roomsMax = ROOMS_MAX, emptyAfter = EMPTY_MS, proxied = false, perAddress = PER_ADDRESS, peopleMax = PEOPLE_MAX, idleAfter = IDLE_S, deflate = true, log = null, players = null, idsPerHour = IDS_PER_HOUR, inviteGap = INVITE_GAP_MS, serveLocal = null, ...rules } = {}) {
   const say = (...a) => {
     if (log) log((/* @__PURE__ */ new Date()).toISOString(), ...a);
   };
@@ -61790,7 +61820,8 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
     if (req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify(stats()));
-    } else {
+    } else if (serveLocal && host === "127.0.0.1") serveLocal(req, res);
+    else {
       res.writeHead(404);
       res.end();
     }
@@ -62023,7 +62054,7 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
   wss.on("connection", (peer, req) => {
     const me = { pid: null, room: null, peer, lobby: false, player: null, since: 0, acts: 0, asked: /* @__PURE__ */ new Map() }, addr = addressOf(req), page = req.headers.origin || "";
     const safe = !page || page.startsWith("https://") || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(page);
-    let count = 0, period = performance.now();
+    let allowance = MAX_PER_SECOND, lastMessage = performance.now();
     from.set(addr, (from.get(addr) || 0) + 1);
     const late = setTimeout(() => {
       if (me.pid === null && !me.lobby) peer.close(1008, "no hello");
@@ -62039,11 +62070,9 @@ async function openMatchServer({ host = "127.0.0.1", port = 0, origins = [], roo
     });
     peer.on("message", (raw, binary) => {
       const now = performance.now();
-      if (now - period >= 1e3) {
-        period = now;
-        count = 0;
-      }
-      if (binary || ++count > MAX_PER_SECOND) {
+      allowance = Math.min(MAX_PER_SECOND, allowance + (now - lastMessage) * MAX_PER_SECOND / 1e3);
+      lastMessage = now;
+      if (binary || --allowance < 0) {
         peer.close(1008, "too much");
         return;
       }
@@ -62178,5 +62207,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   });
 }
 export {
+  Players,
   openMatchServer
 };

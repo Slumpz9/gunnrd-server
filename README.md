@@ -42,6 +42,9 @@ Running the command again updates the server to the newest kit.
 
 ## Limits
 
+To try this kit on your own computer instead of a server (Node 20 or newer): download the repository, run
+`node preview.mjs` in its folder and open the address it prints. It listens on your own computer only.
+
 Anyone with the address can make a room, and anyone with a room's code can join it. At most 16 rooms and 160
 connections. A player ID has no password: it is a key kept in the player's own browser, and the server keeps only a
 hash of it, the ID, the chosen name and the friends list (`/var/lib/gunnrd/players.json`). There is no blocking or
