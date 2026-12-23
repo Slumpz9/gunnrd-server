@@ -13,9 +13,9 @@ Then open `https://142-93-188-191.sslip.io/` (encrypted; the certificate is fetc
 name needs no sign-up: sslip.io answers a name made of an address with that address. `http://142.93.188.191/` goes on
 working beside it, unencrypted, in case the certificate is slow to come or is refused.
 
-QUICK PLAY puts you in a public match. Or one player presses CREATE ROOM and reads out the code; the others type it
-and press JOIN ROOM. The FRIENDS tab gives a player ID to add friends by, see who is online, and invite or join them;
-it works at the encrypted address only.
+PLAY finds a public match. To play with friends, open CUSTOM MATCH: one player presses CREATE ROOM and reads out the
+code, the others press JOIN BY CODE. FRIENDS in the lobby gives a player ID to add friends by, see who is online, and
+invite or join them; it works at the encrypted address only.
 
 With a name of your own that points at the server:
 
@@ -38,7 +38,11 @@ Running the command again updates the server to the newest kit.
     curl -s http://127.0.0.1:8787/health    rooms and players right now
     systemctl restart gunnrd                restart the match server
     journalctl -u caddy -n 30               the web server's log (certificate trouble shows here)
-    cp /var/lib/gunnrd/players.json ~/      back up players' IDs and friends lists
+    ls /var/lib/gunnrd                      players' IDs and friends lists, and the daily copies
+
+The server keeps a copy of `players.json` for each of the last seven days it changed (`players.json.backup-<day>`). If
+the file is missing or damaged when the server starts, it uses the newest good copy by itself. The copies are on the
+same server: they do not help if the whole server is lost.
 
 ## Limits
 

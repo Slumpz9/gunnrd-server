@@ -65,7 +65,7 @@ After=network.target
 User=gunnrd
 Group=gunnrd
 Environment=PORT=8787 ARENA=yardnew MODE=tdm PROXIED=1 ORIGINS=$ORIGIN PLAYERS=/var/lib/gunnrd/players.json
-# (players' IDs and friends lists: /var/lib/gunnrd, made by systemd, this service's alone; copy players.json to back it up)
+# (players' IDs and friends lists: /var/lib/gunnrd, made by systemd, this service's alone; the server keeps a copy for each of the last seven days beside it)
 StateDirectory=gunnrd
 StateDirectoryMode=0700
 ExecStart=/usr/bin/node /opt/gunnrd/gunnrd-server.mjs

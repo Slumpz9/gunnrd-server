@@ -4461,8 +4461,13 @@ var FP_TUNE = {
     // 2026-11-24 (owner: "increase the range runner primary pistol"): falloff 5 m -> 10 m to 0.45 became 7.5 m -> 15 m to
     // 0.5. At 10 m a hit does 10 (was 5.4), at 15 m 6 (was 5.4): still the close-range gun, no longer useless past 5 m;
     // past 15 m the Spark's blaster (10 -> 15 m to 0.6, 15 damage) stays the better gun. PROVISIONAL.
+    // 2026-12-23 (owner: "ok give runner a balance change"; her health stays 100, his choice of 8 December): 12 -> 13 damage
+    // (a 100-health hero in 8 body shots, 0.7 s, was 9 and 0.8 s), and the dash keeps her alive: hits do half while she
+    // dashes and for 0.25 s after, and an elimination gives the dash back at once. Bots, 56 matches: 0.92 eliminations a
+    // death (was 0.83); one on one she takes 33% off Anchor (28%), 48% off Spark (44%), 56% off Scope (46%).
+    ability: { guard: 0.5, guardAfter: 0.25, refund: true },
     weapon: {
-      damage: 12,
+      damage: 13,
       spread: 0.027,
       moveSpread: 0.03,
       hitscan: true,
@@ -4541,7 +4546,7 @@ function fpClass(id) {
   let c = made.get(id);
   if (!c) {
     const base = CLASSES[id], t = FP_TUNE[id] || {};
-    c = { ...base, ...t, fp: true, move: { ...base.move, ...t.move || {} }, weapon: { ...base.weapon, ...t.weapon || {} }, sidearm: { ...base.sidearm, ...SIDEARM_FP, ...SIDEARM_TUNE[id] || {} } };
+    c = { ...base, ...t, fp: true, move: { ...base.move, ...t.move || {} }, weapon: { ...base.weapon, ...t.weapon || {} }, ability: { ...base.ability, ...t.ability || {} }, sidearm: { ...base.sidearm, ...SIDEARM_FP, ...SIDEARM_TUNE[id] || {} } };
     c.sidearms = Object.fromEntries(Object.entries(base.sidearms || {}).map(([k, w]) => [k, k === base.sidearm.id ? c.sidearm : { ...w, ...SIDEARM_FP, ...SIDEARM_TUNE[id] || {}, ...SIDEARM_ALT_TUNE[k] || {} }]));
     made.set(id, c);
   }
@@ -5380,11 +5385,11 @@ function spawnFacing(map, x, y, sight, to = null) {
   const key = `${Math.round(x)},${Math.round(y)}>${Math.round(tx0)},${Math.round(ty0)}`;
   if (e.faces.has(key)) return e.faces.get(key);
   if (!e.grid) e.grid = new NavGrid(map, CELL);
-  const path = e.grid.findPath(x, y, tx0, ty0, 20);
+  const path2 = e.grid.findPath(x, y, tx0, ty0, 20);
   let face = centre;
-  if (path && path.length) {
+  if (path2 && path2.length) {
     let px = x, py = y, run = 0, tx = null, ty = null;
-    for (const q of path) {
+    for (const q of path2) {
       const seg = Math.hypot(q.x - px, q.y - py);
       const n = Math.max(1, Math.ceil(seg / 30));
       let stop = false;
@@ -7610,6 +7615,7 @@ var World = class {
         dy /= m;
       }
       p.dash = { t: 0, dur: a.duration, dx, dy, speed: a.speed };
+      p.dashGuard = a.guard ? this.time + a.duration + (a.guardAfter || 0) : -1;
       this.emit({ type: "ability", pid: p.id, ability: "dash", dx, dy, x: p.x, y: p.y });
       return;
     }
@@ -7924,6 +7930,8 @@ var World = class {
       this.emit({ type: "hit", pid: target.id, by: attacker?.id, dmg: amount, x, y, kind, dirX: proj ? proj.vx : 0, dirY: proj ? proj.vy : 0, noDamage: true });
       return;
     }
+    const ab = target.cls.fp && target.cls.ability;
+    if (ab && ab.guard && attacker && this.time < (target.dashGuard ?? -1)) amount = Math.max(1, Math.round(amount * ab.guard));
     const dealt = Math.min(target.hp, amount);
     target.hp -= amount;
     target.lastDamaged = this.time;
@@ -7961,6 +7969,7 @@ var World = class {
     if (killer && killer.team !== victim.team) {
       killer.stats.kills++;
       killer.stats.streak++;
+      if (killer.cls.fp && killer.cls.ability.refund && killer.alive) killer.abilityCd = 0;
       killer.stats.best = Math.max(killer.stats.best || 0, killer.stats.streak);
       killer.segmentBest = Math.max(killer.segmentBest || 0, killer.stats.streak);
       if (this.scored && !this.control && this.match.state === "active") this.match.score[killer.team]++;
@@ -61163,6 +61172,7 @@ var CLASS_IDS = ["runner", "anchor", "spark", "scope"];
 var ROOM_ARENAS = ["yardnew", "tidebreak", "bloom", "scrapfire"];
 var ROOM_MODES = ["tdm", "ffa", "cp"];
 var CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+var ROOM_RULES = { ffa: { scoreLimit: 20, timeLimit: 480 } };
 var CODE_LENGTH = 4;
 var KEY_LENGTH = 25;
 var ID_LENGTH = 5;
@@ -61365,7 +61375,8 @@ var MatchRoom = class {
   }
   /** A fresh match: a World on the room's arena with a bot in every place. */
   build(seed) {
-    const map = ARENAS[this.arena], { mode, difficulty, countdown, timeLimit, scoreLimit } = this.rules;
+    const map = ARENAS[this.arena], { mode, difficulty, countdown } = this.rules, own = ROOM_RULES[mode] || {};
+    const timeLimit = this.rules.timeLimit ?? own.timeLimit, scoreLimit = this.rules.scoreLimit ?? own.scoreLimit;
     this.world = new World({ map, firstPerson: true, mode, seed, autoReload: true, ...countdown !== void 0 ? { countdown } : {}, ...timeLimit ? { timeLimit } : {}, ...scoreLimit ? { scoreLimit } : {} });
     this.mode = this.world.mode;
     const ffa = this.world.ffa;
@@ -61553,6 +61564,7 @@ var MatchRoom = class {
 
 // server/players.mjs
 import fs from "node:fs";
+import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -61595,11 +61607,12 @@ var drop = (list, id) => {
 };
 var ids = (v, max) => Array.isArray(v) ? [...new Set(v.map(cleanPlayerId).filter(Boolean))].slice(0, max) : [];
 var Players = class {
-  constructor({ file = null, max = 2e4, now = Date.now, saveAfter = 1500, forgetAfter = 180 * DAY, log = null } = {}) {
+  constructor({ file = null, max = 2e4, now = Date.now, saveAfter = 1500, forgetAfter = 180 * DAY, backups = 7, log = null } = {}) {
     this.file = file;
     this.max = max;
     this.now = now;
     this.saveAfter = saveAfter;
+    this.backups = backups;
     this.log = log || (() => {
     });
     this.byHash = /* @__PURE__ */ new Map();
@@ -61607,6 +61620,7 @@ var Players = class {
     this.timer = null;
     this.writing = false;
     this.unsaved = false;
+    this.scrubbing = Promise.resolve();
     if (file) this.load(forgetAfter);
   }
   get count() {
@@ -61717,28 +61731,41 @@ var Players = class {
       const a = drop(other.friends, rec.id), b = drop(other.requests, rec.id), c = drop(other.sent, rec.id);
       if (a || b || c) touched.push(other.id);
     }
+    if (this.file) this.scrubbing = this.scrubbing.then(() => this.scrub(rec));
     this.changed();
     return { touched };
   }
   // ---- the file ----
   load(forgetAfter) {
-    let text;
+    const parse = (text2) => {
+      const d = JSON.parse(text2);
+      if (!d || !Array.isArray(d.players)) throw new Error("not a players file");
+      return d;
+    };
+    let text = null, data = null;
     try {
       text = fs.readFileSync(this.file, "utf8");
     } catch (err) {
-      if (err.code === "ENOENT") return;
-      throw err;
+      if (err.code !== "ENOENT") throw err;
     }
-    let data;
-    try {
-      data = JSON.parse(text);
-      if (!data || !Array.isArray(data.players)) throw new Error("not a players file");
+    if (text !== null) try {
+      data = parse(text);
     } catch (err) {
       const aside = `${this.file}.broken-${this.now()}`;
       fs.renameSync(this.file, aside);
       this.log("players: the file could not be read and was set aside as", aside, "-", err.message);
-      return;
     }
+    if (!data) for (const copy of this.copies()) {
+      try {
+        data = parse(fs.readFileSync(copy, "utf8"));
+      } catch {
+        continue;
+      }
+      this.log("players: restored from", copy);
+      this.changed();
+      break;
+    }
+    if (!data) return;
     const old = this.now() - forgetAfter;
     for (const r of data.players) {
       const id = r && cleanPlayerId(r.id);
@@ -61750,6 +61777,41 @@ var Players = class {
     }
     for (const rec of this.ids.values()) for (const k of ["friends", "requests", "sent"]) rec[k] = rec[k].filter((id) => id !== rec.id && this.ids.has(id));
     for (const rec of this.ids.values()) rec.friends = rec.friends.filter((id) => this.ids.get(id).friends.includes(rec.id));
+  }
+  /** The daily copies, newest first. */
+  copies() {
+    const dir = path.dirname(this.file), start = `${path.basename(this.file)}.backup-`;
+    let names = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+    return names.filter((n) => n.startsWith(start) && /^\d{4}-\d\d-\d\d$/.test(n.slice(start.length))).sort().reverse().map((n) => path.join(dir, n));
+  }
+  /** Keep today's copy, once a day, and let the oldest go. An empty store is not worth a copy's place. */
+  async backup(text) {
+    const day = new Date(this.now()).toISOString().slice(0, 10), copy = `${this.file}.backup-${day}`;
+    if (!this.backups || !this.ids.size || this.backedUp === day) return;
+    try {
+      if (!fs.existsSync(copy)) await persist(copy, text);
+      this.backedUp = day;
+      for (const old of this.copies().slice(this.backups)) await fs.promises.rm(old, { force: true });
+    } catch (err) {
+      this.log("players: could not keep a copy:", err.message);
+    }
+  }
+  /** Take a deleted player out of the daily copies (mentions of them in others' lists are dropped by `load`). */
+  async scrub(rec) {
+    for (const copy of this.copies()) {
+      try {
+        const data = JSON.parse(await fs.promises.readFile(copy, "utf8")), left = data.players.filter((p) => p.hash !== rec.hash);
+        if (left.length !== data.players.length) await persist(copy, JSON.stringify({ ...data, players: left }));
+      } catch (err) {
+        await fs.promises.rm(copy, { force: true });
+        this.log("players: a copy could not be read and was removed:", copy, "-", err.message);
+      }
+    }
   }
   text() {
     return JSON.stringify({ v: 1, players: [...this.ids.values()] });
@@ -61772,7 +61834,9 @@ var Players = class {
     this.writing = true;
     this.unsaved = false;
     try {
-      await persist(this.file, this.text());
+      const text = this.text();
+      await persist(this.file, text);
+      await this.backup(text);
     } catch (err) {
       this.unsaved = true;
       this.log("players: could not save:", err.message);
